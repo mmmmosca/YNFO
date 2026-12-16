@@ -996,8 +996,6 @@ def validate_schema_tokens(tokens: List[str]) -> None:
     for t in tokens:
         if normalize_schema_type_name(t) not in allowed:
             raise SyntaxError(f"Unknown schema type: {t}")
-    if tokens and normalize_schema_type_name(tokens[0]) != "list" and len(tokens) > 1:
-        raise SyntaxError("Only List can chain multiple types.")
 
 
 def build_schema(tokens: List[str]) -> Dict[str, Any]:
@@ -1005,7 +1003,15 @@ def build_schema(tokens: List[str]) -> Dict[str, Any]:
         return {"kind": "any"}
     first = normalize_schema_type_name(tokens[0])
     if first != "list":
-        return {"kind": "type", "name": first}
+        if len(tokens) == 1:
+            return {"kind": "type", "name": first}
+        return {
+            "kind": "union",
+            "types": [
+                {"kind": "type", "name": normalize_schema_type_name(token)}
+                for token in tokens
+            ],
+        }
     if len(tokens) == 1:
         return {"kind": "list", "element": {"kind": "any"}}
     if normalize_schema_type_name(tokens[1]) == "list":
@@ -1266,9 +1272,15 @@ def _serialize_ynfo_list(
 def dump_ynfo(
     data: Dict[str, Any],
     output: Optional[Union[str, os.PathLike, TextIO]] = None,
+    schema_path: Optional[str] = None,
 ) -> str:
     if not isinstance(data, dict):
         raise TypeError("The top-level YNFO value must be a dictionary")
+    if schema_path:
+        load_custom_type_plugins()
+        schema_fields = load_yns_schema(os.fspath(schema_path))
+        validate_against_yns_schema(data, schema_fields)
+
     source = "\n".join(_serialize_ynfo_mapping(data, 0, set()))
     if output is None:
         return source
