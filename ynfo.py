@@ -1157,6 +1157,7 @@ def initialize_type_system() -> None:
     register_schema_type("Bool", lambda value: isinstance(value, bool))
     register_schema_type("Any", lambda value: True)
     register_schema_type("List", lambda value: isinstance(value, list))
+    register_schema_type("Field", lambda value: isinstance(value, dict))
 
     register_value_parser(parse_quoted_string_literal)
     register_value_parser(parse_ip_literal)
