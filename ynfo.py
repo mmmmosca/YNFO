@@ -3,8 +3,9 @@ import re
 import os
 import copy
 import importlib.util
+import math
 from pprint import pprint
-from typing import Any, List, Dict, Optional, Callable
+from typing import Any, List, Dict, Optional, Callable, TextIO, Union
 import json
 
 MISSING = object()
@@ -480,12 +481,17 @@ def parse_lines(
 
                 colon_pos = -1
                 in_quotes = False
+                escaped = False
                 for idx, ch in enumerate(field_content):
-                    if ch == '"':
+                    if ch == '"' and not escaped:
                         in_quotes = not in_quotes
                     elif ch == ':' and not in_quotes:
                         colon_pos = idx
                         break
+                    if ch == '\\' and in_quotes:
+                        escaped = not escaped
+                    else:
+                        escaped = False
 
                 if colon_pos >= 0:
                     field_schema_part = field_content[:colon_pos].strip()
@@ -863,7 +869,11 @@ def parse_list(lines: List[str], indent: int) -> List[Any]:
 
 def parse_quoted_string_literal(value: str) -> Any:
     if value.startswith('"') and value.endswith('"'):
-        return QuotedString(value[1:-1])
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            parsed = value[1:-1]
+        return QuotedString(parsed)
     return PARSER_NO_MATCH
 
 
@@ -874,7 +884,11 @@ def parse_ip_literal(value: str) -> Any:
 
 
 def parse_float_literal(value: str) -> Any:
-    if re.match(r"^[+-]?[0-9]+\.[0-9]+$", value):
+    if re.match(
+        r"^[+-]?(?:[0-9]+\.[0-9]*|[0-9]*\.[0-9]+|[0-9]+[eE][+-]?[0-9]+)"
+        r"(?:[eE][+-]?[0-9]+)?$",
+        value,
+    ):
         return float(value)
     return PARSER_NO_MATCH
 
@@ -906,6 +920,10 @@ def parse_value(value: str) -> Any:
     value = value.strip()
     if not value:
         return ""
+    if value == "{}":
+        return {}
+    if value == "[]":
+        return []
 
     for parser in LITERAL_PARSERS:
         parsed = parser(value)
@@ -1050,10 +1068,11 @@ def strip_inline_comment(line: str) -> str:
     i = 0
     in_comment = False
     in_quotes = False
+    escaped = False
 
     while i < len(line):
         ch = line[i]
-        if ch == '"':
+        if ch == '"' and not escaped:
             in_quotes = not in_quotes
             out.append(ch)
             i += 1
@@ -1068,6 +1087,10 @@ def strip_inline_comment(line: str) -> str:
             continue
         if not in_comment:
             out.append(ch)
+        if ch == '\\' and in_quotes:
+            escaped = not escaped
+        else:
+            escaped = False
         i += 1
 
     return ''.join(out)
@@ -1077,11 +1100,12 @@ def tokenize_values(text: str) -> List[str]:
     tokens = []
     buf = []
     in_quotes = False
+    escaped = False
     i = 0
 
     while i < len(text):
         ch = text[i]
-        if ch == '"':
+        if ch == '"' and not escaped:
             in_quotes = not in_quotes
             buf.append(ch)
             i += 1
@@ -1093,6 +1117,10 @@ def tokenize_values(text: str) -> List[str]:
             i += 1
             continue
         buf.append(ch)
+        if ch == '\\' and in_quotes:
+            escaped = not escaped
+        else:
+            escaped = False
         i += 1
 
     if buf:
@@ -1139,6 +1167,119 @@ def initialize_type_system() -> None:
 
 
 initialize_type_system()
+
+
+def _format_ynfo_scalar(value: Any) -> str:
+    if isinstance(value, str):
+        return json.dumps(value)
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("YNFO does not support non-finite floats")
+        return repr(value)
+    if isinstance(value, dict) and not value:
+        return "{}"
+    if isinstance(value, list) and not value:
+        return "[]"
+    raise TypeError(f"Unsupported YNFO value: {type(value).__name__}")
+
+
+def _validate_ynfo_field_name(name: Any) -> str:
+    if not isinstance(name, str):
+        raise TypeError("YNFO dictionary keys must be strings")
+    if (
+        not name
+        or name != name.strip()
+        or any(char in name for char in ":[<\r\n")
+    ):
+        raise ValueError(f"Invalid YNFO field name: {name!r}")
+    return name
+
+
+def _serialize_ynfo_mapping(
+    data: Dict[str, Any],
+    indent: int,
+    active_containers: set[int],
+) -> List[str]:
+    container_id = id(data)
+    if container_id in active_containers:
+        raise ValueError("Cannot serialize circular data structures to YNFO")
+    active_containers.add(container_id)
+    lines = []
+    try:
+        for raw_name, value in data.items():
+            name = _validate_ynfo_field_name(raw_name)
+            field = f"{' ' * indent}.{name}:"
+            if isinstance(value, dict) and value:
+                lines.append(field)
+                lines.extend(
+                    _serialize_ynfo_mapping(value, indent + 1, active_containers)
+                )
+            elif isinstance(value, list) and value:
+                lines.append(field)
+                lines.extend(
+                    _serialize_ynfo_list(value, indent + 1, active_containers)
+                )
+            else:
+                lines.append(f"{field} {_format_ynfo_scalar(value)}")
+    finally:
+        active_containers.remove(container_id)
+    return lines
+
+
+def _serialize_ynfo_list(
+    values: List[Any],
+    indent: int,
+    active_containers: set[int],
+) -> List[str]:
+    container_id = id(values)
+    if container_id in active_containers:
+        raise ValueError("Cannot serialize circular data structures to YNFO")
+    active_containers.add(container_id)
+    lines = []
+    try:
+        for value in values:
+            item = f"{' ' * indent}-"
+            if isinstance(value, dict) and value:
+                lines.append(item)
+                lines.extend(
+                    _serialize_ynfo_mapping(value, indent + 1, active_containers)
+                )
+            elif isinstance(value, list) and value:
+                lines.append(item)
+                lines.extend(
+                    _serialize_ynfo_list(value, indent + 1, active_containers)
+                )
+            else:
+                lines.append(f"{item} {_format_ynfo_scalar(value)}")
+    finally:
+        active_containers.remove(container_id)
+    return lines
+
+
+def dump_ynfo(
+    data: Dict[str, Any],
+    output: Optional[Union[str, os.PathLike, TextIO]] = None,
+) -> str:
+    if not isinstance(data, dict):
+        raise TypeError("The top-level YNFO value must be a dictionary")
+    source = "\n".join(_serialize_ynfo_mapping(data, 0, set()))
+    if output is None:
+        return source
+
+    if isinstance(output, (str, os.PathLike)):
+        with open(output, "w", encoding="utf-8") as output_file:
+            output_file.write(source)
+    elif hasattr(output, "write"):
+        output.write(source)
+    else:
+        raise TypeError("output must be a path or a writable text file")
+    return source
 
 
 def load_ynfo(path: str, schema_path: Optional[str] = None) -> Any:
