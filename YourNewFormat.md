@@ -17,8 +17,9 @@ There are three main reasons as to why you should use it in your next project:
 
 3. It's easily readable by humans
 
-To use YNFO you can download the `ynfo.py` file, import it into your python program and use the `load_ynfo()` function, passing it the path to your `.ynfo` file.
+To use YNFO you can download the `ynfo.py` file, import it into your python program and use the `load_ynfo()` function, passing it the path to your `.ynfo` file and optionally a `.yns` file.
 Alternatively you can execute the script by passing it a file to get immidiate results.
+You can also use the `dump_ynfo()` function to convert a python dictionary into the YNFO format by passing it a dictionary and the path to a `.ynfo` file.
 
 Here's a quick comparison with JSON:
 
