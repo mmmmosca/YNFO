@@ -5,6 +5,7 @@ import copy
 import importlib.util
 from pprint import pprint
 from typing import Any, List, Dict, Optional, Callable
+import json
 
 MISSING = object()
 PARSER_NO_MATCH = object()
@@ -1140,17 +1141,11 @@ def initialize_type_system() -> None:
 initialize_type_system()
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: ynfo [-s schema.yns|--schema schema.yns] <filename.ynfo>")
-        sys.exit(1)
-
-    # Ensure plugins importing "parser" resolve to this running module.
+def load_ynfo(path: str, schema_path: Optional[str] = None) -> Any:
     sys.modules["parser"] = sys.modules[__name__]
     load_custom_type_plugins()
 
-    input_file_arg, schema_file_arg = parse_cli_args(sys.argv[1:])
-    input_path = normalize_input_path(input_file_arg, '.ynfo')
+    input_path = normalize_input_path(os.fspath(path), '.ynfo')
     base_name = os.path.splitext(os.path.basename(input_path))[0]
     if re.match(r"^[0-9]", base_name):
         raise ValueError(f"Invalid filename '{base_name}': filenames cannot start with a number.")
@@ -1161,8 +1156,17 @@ if __name__ == "__main__":
     resolver.cache[base_name] = raw_data
     final_data = resolver.process(raw_data, base_name)
 
-    if schema_file_arg:
-        schema_fields = load_yns_schema(schema_file_arg)
+    if schema_path:
+        schema_fields = load_yns_schema(os.fspath(schema_path))
         validate_against_yns_schema(final_data, schema_fields)
 
-    pprint(final_data)
+    return final_data
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: ynfo [-s schema.yns|--schema schema.yns] <filename.ynfo>")
+        sys.exit(1)
+
+    input_file_arg, schema_file_arg = parse_cli_args(sys.argv[1:])
+    pprint(load_ynfo(input_file_arg, schema_file_arg))
