@@ -1214,7 +1214,7 @@ def _serialize_ynfo_mapping(
     try:
         for raw_name, value in data.items():
             name = _validate_ynfo_field_name(raw_name)
-            field = f"{' ' * indent}.{name}:"
+            field = f"{'\t' * indent}.{name}:"
             if isinstance(value, dict) and value:
                 lines.append(field)
                 lines.extend(
@@ -1244,7 +1244,7 @@ def _serialize_ynfo_list(
     lines = []
     try:
         for value in values:
-            item = f"{' ' * indent}-"
+            item = f"{'\t' * indent}:"
             if isinstance(value, dict) and value:
                 lines.append(item)
                 lines.extend(
